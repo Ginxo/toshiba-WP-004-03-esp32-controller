@@ -1,0 +1,155 @@
+# ------------------------------------------------------------------
+# Toshiba WP-004 AC Controller — Phase 1 (IR capture + climate test)
+# ------------------------------------------------------------------
+# Purpose of this build:
+#   - Log (DEBUG) everything the KY-022 receives (toshiba_ac + raw)
+#     for interpretation after bench testing.
+#   - Send commands via climate: toshiba (GENERIC) and compare ESP frames vs remote.
+#   - Read real CN08 status (pin 4) through optocoupler on GPIO5.
+#
+# Does NOT interpret codes or finalize the thermostat — that is Phase 2.
+# ------------------------------------------------------------------
+
+substitutions:
+  device_name: Main Room AC Controller
+  name: main-room-ac-controller
+
+  pin_ac_real_status: GPIO5
+  pin_remote_receiver: GPIO3
+  pin_remote_transmitter: GPIO4
+
+  # Test alternative if GENERIC does not drive the unit: RAS-2819T
+  toshiba_model: GENERIC
+
+  network:
+    static_ip: THE_STATIC_IP # replace with the static ip of the device 
+    gateway: THE_GATEWAY # replace with the gateway of the device
+    subnet: THE_SUBNET # replace with the subnet of the device
+
+esphome:
+  name: ${name}
+  friendly_name: ${device_name}
+  comment: Used to control your ${device_name} via Home Assistant.
+
+esp32:
+  board: esp32-c3-devkitm-1
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+# ------------------------------------------------------------------
+# LOGGING AND CONNECTIVITY
+# ------------------------------------------------------------------
+logger:
+  baud_rate: 0
+  level: DEBUG
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  ap:
+    ssid: "Main Room AC Co Fallback Hotspot"
+    password: !secret ap_password
+
+  power_save_mode: none
+  fast_connect: true
+
+  manual_ip:
+    static_ip: ${network.static_ip}
+    gateway: ${network.gateway}
+    subnet: ${network.subnet}
+
+captive_portal:
+
+# ------------------------------------------------------------------
+# 1. IR RECEIVER (Phase 1: capture and dump)
+# ------------------------------------------------------------------
+# Every received frame is printed to the log for later interpretation.
+# If decoding is unstable, increase tolerance to 55%.
+remote_receiver:
+  id: ir_receiver
+  pin:
+    number: ${pin_remote_receiver}
+    inverted: false
+  dump:
+    - toshiba_ac
+    - raw
+  tolerance: 25%
+
+# ------------------------------------------------------------------
+# 2. IR TRANSMITTER
+# ------------------------------------------------------------------
+remote_transmitter:
+  pin: ${pin_remote_transmitter}
+  carrier_duty_percent: 50%
+
+# ------------------------------------------------------------------
+# 3. TOSHIBA CLIMATE (test A — transmit and compare, not final thermostat)
+# ------------------------------------------------------------------
+climate:
+  - platform: toshiba
+    name: ${device_name}
+    id: ac_climate
+    model: ${toshiba_model}
+    receiver_id: ir_receiver
+
+# ------------------------------------------------------------------
+# 4. REAL STATUS READOUT (CN08 pin 4 → opto → GPIO5)
+# ------------------------------------------------------------------
+# Corrected wiring after measurement:
+#   Anode (+)  → CN08 pin 4 (signal that toggles ON/OFF)
+#   Cathode (-) → CN08 pin 1
+#   OUT        → GPIO5 with pullup
+# If logic appears inverted in HA, add inverted: true.
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: ${pin_ac_real_status}
+      mode:
+        input: true
+        pullup: true
+    name: "Air Conditioner - Compressor Status"
+    id: ac_real_status
+    device_class: running
+    filters:
+      - delayed_on_off: 100ms
+
+# ------------------------------------------------------------------
+# 5. DIAGNOSTIC SENSORS
+# ------------------------------------------------------------------
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+    entity_category: diagnostic
+    disabled_by_default: false
+    icon: mdi:clock
+    unit_of_measurement: s
+    state_class: total
+
+  - platform: wifi_signal
+    name: "WiFi RSSI"
+    update_interval: 60s
+    entity_category: diagnostic
+    disabled_by_default: false
+    icon: mdi:signal-variant
+    unit_of_measurement: dBm
+    state_class: measurement
+
+  - platform: internal_temperature
+    name: "Internal Temperature"
+    update_interval: 60s
+    entity_category: diagnostic
+    disabled_by_default: false
+    unit_of_measurement: °C
+    state_class: measurement
+    device_class: temperature
