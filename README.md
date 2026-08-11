@@ -8,13 +8,17 @@ The system sends infrared (IR) commands and reads the real compressor on/off sta
 
 ## Project overview
 
-| Item | Detail |
-|------|--------|
-| Goal | Smart-home control of the Toshiba AC via Home Assistant (IR commands + real feedback) |
-| MCU | ESP32-C3 Supermini, 4 MB flash |
-| Framework | ESPHome / ESP-IDF |
-| Enclosure | 90 × 65 × 36 mm |
-| Power supply | HLK-5M05 (220 V → 5 V, 90° bent pins) |
+
+| Item         | Detail                                                                                |
+| ------------ | ------------------------------------------------------------------------------------- |
+| Goal         | Smart-home control of the Toshiba AC via Home Assistant (IR commands + real feedback) |
+| MCU          | ESP32-C3 Supermini, 4 MB flash                                                        |
+| Framework    | ESPHome / ESP-IDF                                                                     |
+| Enclosure    | 90 × 65 × 36 mm                                                                       |
+| Power supply | HLK-5M05 (220 V → 5 V, 90° bent pins)                                                 |
+
+
+
 
 ### Roadmap
 
@@ -23,15 +27,31 @@ The system sends infrared (IR) commands and reads the real compressor on/off sta
 
 ---
 
+
+
 ## Investigation phase and technical findings
+
+
 
 ### Identified Toshiba equipment
 
-| Part | Identification |
-|------|----------------|
-| Remote control | **WH-H01EE** (reference for IR mapping) |
-| Indoor PCB | **WP-004-03** / **WP-004-05** series |
-| Diagnostic port | **CN08** (4 pins) |
+| Part            | Identification                          |
+| --------------- | --------------------------------------- |
+| Remote control  | **WH-H01EE** (reference for IR mapping) |
+| Indoor PCB      | **WP-004-03** / **WP-004-05** series    |
+| Diagnostic port | **CN08** (4 pins)                       |
+
+#### Remote control (WH-H01EE)
+
+![Toshiba WH-H01EE air conditioner remote control](docs/images/wh-h01ee-remote.webp)
+
+Physical remote used for IR frame capture and comparison against ESP-transmitted commands.
+
+#### Indoor PCB (WP-004-03)
+
+![Toshiba WP-004-03 indoor unit PCB — component side with CN08 connector](docs/images/wp-004-03-pcb.webp)
+
+**WP-004-03** component side. **CN08** is the white 4-pin connector on the right edge (between CN13 and CN15), used for isolated compressor status readout via the optocoupler.
 
 CN08 appears in Toshiba service manuals as a PCB connector; there is no unified public pinout across all models. This repository documents **measured behavior on this specific unit**.
 
@@ -40,7 +60,7 @@ CN08 appears in Toshiba service manuals as a PCB connector; there is no unified 
 **Initial hypothesis (rejected):**
 
 - Pin 1 (fixed 5 V) → optocoupler anode  
-- Pin 2 (GND) → optocoupler cathode  
+- Pin 2 (GND) → optocoupler cathode
 
 That wiring would leave the opto **always active**, because pin 1 to pin 2 reads ~5 V both when the AC is off and on.
 
@@ -48,21 +68,27 @@ That wiring would leave the opto **always active**, because pin 1 to pin 2 reads
 
 **When off:**
 
-| Measurement | Result |
-|-------------|--------|
-| Pin 4 vs all other pins | ~0 V |
-| Pin 1–2 | ~5 V |
-| Pin 1 vs others (except 2) | ~0 V |
-| Pin 2–3 | ~5 V |
+
+| Measurement                | Result |
+| -------------------------- | ------ |
+| Pin 4 vs all other pins    | ~0 V   |
+| Pin 1–2                    | ~5 V   |
+| Pin 1 vs others (except 2) | ~0 V   |
+| Pin 2–3                    | ~5 V   |
+
 
 **When on:**
 
-| Measurement | Result |
-|-------------|--------|
-| Pin 4–1 and 4–3 | ~5 V |
-| Pin 4–2 | ~0 V |
-| Pin 1–2 | ~5 V |
-| Pin 2–3 | ~5 V |
+
+| Measurement     | Result |
+| --------------- | ------ |
+| Pin 4–1 and 4–3 | ~5 V   |
+| Pin 4–2         | ~0 V   |
+| Pin 1–2         | ~5 V   |
+| Pin 2–3         | ~5 V   |
+
+
+
 
 ### Conclusion
 
@@ -71,11 +97,13 @@ That wiring would leave the opto **always active**, because pin 1 to pin 2 reads
 
 **Corrected optocoupler wiring:**
 
-| Opto | Connection |
-|------|------------|
-| Anode (`+`) | **CN08 pin 4** |
+
+| Opto          | Connection                          |
+| ------------- | ----------------------------------- |
+| Anode (`+`)   | **CN08 pin 4**                      |
 | Cathode (`-`) | **CN08 pin 1** (alternative: pin 3) |
-| `OUT` | ESP32 **GPIO5** (`pullup: true`) |
+| `OUT`         | ESP32 **GPIO5** (`pullup: true`)    |
+
 
 If the Home Assistant entity logic appears inverted, add `inverted: true` to the `binary_sensor`.
 
@@ -89,35 +117,51 @@ Preferred validation: transmit from the ESP, capture with the KY-022, and compar
 
 ---
 
+
+
 ## Electronic components
 
-| Component | Role |
-|-----------|------|
-| ESP32-C3 Supermini | MCU + Wi‑Fi |
-| HLK-5M05 | AC‑DC power supply 220 V → 5 V |
-| KY-022 | IR receiver |
-| KY-005 | IR transmitter |
-| 1-channel optocoupler (3–5 V) | Isolation of CN08 signal |
+
+| Component                     | Role                           |
+| ----------------------------- | ------------------------------ |
+| ESP32-C3 Supermini            | MCU + Wi‑Fi                    |
+| HLK-5M05                      | AC‑DC power supply 220 V → 5 V |
+| KY-022                        | IR receiver                    |
+| KY-005                        | IR transmitter                 |
+| 1-channel optocoupler (3–5 V) | Isolation of CN08 signal       |
+
+
+
 
 ### Power buses
 
-| Bus | Source | Destination |
-|-----|--------|-------------|
-| 5 V | HLK-5M05 output | ESP32 `5V` pin and KY-005 `VCC` |
+
+| Bus   | Source           | Destination                        |
+| ----- | ---------------- | ---------------------------------- |
+| 5 V   | HLK-5M05 output  | ESP32 `5V` pin and KY-005 `VCC`    |
 | 3.3 V | ESP32 `3.3V` pin | KY-022 `VCC` and optocoupler `VCC` |
-| GND | Common ground | HLK, ESP32, KY-022, KY-005, opto |
+| GND   | Common ground    | HLK, ESP32, KY-022, KY-005, opto   |
+
 
 ---
 
+
+
 ## Wiring diagram
+
+
 
 ### GPIO pins
 
-| Signal | ESP32-C3 pin | Component |
-|--------|--------------|-----------|
-| IR receiver (data) | **GPIO3** | KY-022 `S` |
-| IR transmitter (data) | **GPIO4** | KY-005 `S` |
-| CN08 status (opto OUT) | **GPIO5** | Optocoupler `OUT` |
+
+| Signal                 | ESP32-C3 pin | Component         |
+| ---------------------- | ------------ | ----------------- |
+| IR receiver (data)     | **GPIO3**    | KY-022 `S`        |
+| IR transmitter (data)  | **GPIO4**    | KY-005 `S`        |
+| CN08 status (opto OUT) | **GPIO5**    | Optocoupler `OUT` |
+
+
+
 
 ### Diagram
 
@@ -142,7 +186,11 @@ flowchart LR
   KY005 -.->|"loopback test"| KY022
 ```
 
+
+
 ---
+
+
 
 ## Phase 1 — Capture and logging (first ESPHome build)
 
@@ -156,11 +204,15 @@ The **v1 firmware** has an explicit goal: **log everything the KY-022 receives**
 - CN08 status `binary_sensor` (opto → GPIO5).
 - Diagnostic sensors (uptime, Wi‑Fi RSSI, internal temperature).
 
+
+
 ### What v1 does not do
 
 - Does not interpret or catalog IR codes as a final product.
 - Does not finalize the virtual thermostat (Phase 2).
 - Does not assume `GENERIC` is the correct protocol until validated on hardware.
+
+
 
 ### Flash and view logs
 
@@ -171,6 +223,8 @@ esphome run main-room-ac-controller.yaml
 # or logs only:
 esphome logs main-room-ac-controller.yaml
 ```
+
+
 
 ### What to record during testing
 
@@ -183,6 +237,8 @@ For each action (e.g. Cool 24 °C, fan Auto):
 
 ---
 
+
+
 ## Phase 2 — Control (roadmap)
 
 After Phase 1 validation:
@@ -193,6 +249,8 @@ After Phase 1 validation:
 
 ---
 
+
+
 ## Repository structure
 
 ```
@@ -200,27 +258,35 @@ After Phase 1 validation:
 ├── README.md
 ├── LICENSE
 ├── .gitignore
+├── docs/
+│   └── images/
+│       ├── wp-004-03-pcb.webp
+│       └── wh-h01ee-remote.webp
 └── esphome/
     ├── main-room-ac-controller.yaml
     ├── secrets.yaml.example
     └── secrets.yaml              # local, do not commit
 ```
 
+
+
 ### ESPHome conventions
 
 The YAML follows the same pattern as other home nodes:
 
-1. **`substitutions` first** — device name, pins, `toshiba_model`, network nested under `network:`.
-2. **Credentials via `!secret`** — never hardcoded in the committed YAML.
+1. `substitutions` **first** — device name, pins, `toshiba_model`, network nested under `network:`.
+2. **Credentials via** `!secret` — never hardcoded in the committed YAML.
 3. References `${name}`, `${pin_remote_receiver}`, `${network.static_ip}`, `${toshiba_model}`, etc.
 
-| `secrets.yaml` key | Usage |
-|--------------------|-------|
-| `wifi_ssid` | Wi‑Fi |
-| `wifi_password` | Wi‑Fi |
+
+| `secrets.yaml` key   | Usage              |
+| -------------------- | ------------------ |
+| `wifi_ssid`          | Wi‑Fi              |
+| `wifi_password`      | Wi‑Fi              |
 | `api_encryption_key` | Home Assistant API |
-| `ota_password` | OTA |
-| `ap_password` | Fallback hotspot |
+| `ota_password`       | OTA                |
+| `ap_password`        | Fallback hotspot   |
+
 
 To change the Toshiba model during testing, edit only:
 
@@ -230,6 +296,8 @@ substitutions:
 ```
 
 ---
+
+
 
 ## Test procedure (checklist)
 
@@ -244,6 +312,8 @@ When hardware is assembled:
 7. [ ] Only if both fail → Phase B (`transmit_toshiba_ac` / raw inventory).
 
 ---
+
+
 
 ## License
 
