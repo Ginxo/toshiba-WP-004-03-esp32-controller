@@ -165,25 +165,43 @@ Preferred validation: transmit from the ESP, capture with the KY-022, and compar
 
 ### Diagram
 
+Power and signal wiring (simplified):
+
 ```mermaid
 flowchart LR
-  HLK[HLK_5M05_5V] --> ESP5V[ESP32_5V]
-  HLK --> KY005VCC[KY005_VCC]
-  ESP33[ESP32_3V3] --> KY022VCC[KY022_VCC]
-  ESP33 --> OptoVCC[Opto_VCC]
-  GND[Common_GND] --> ESP32
-  GND --> KY022
-  GND --> KY005
-  GND --> Opto
+  HLK[HLK-5M05 5V] --> Esp5V[ESP32 5V]
+  HLK --> Ky005Vcc[KY-005 VCC]
+  Esp3V[ESP32 3.3V] --> Ky022Vcc[KY-022 VCC]
+  Esp3V --> OptoVcc[Opto VCC]
+  Gnd[Common GND] --> EspGnd[ESP32 GND]
+  Gnd --> Ky022Gnd[KY-022 GND]
+  Gnd --> Ky005Gnd[KY-005 GND]
+  Gnd --> OptoGnd[Opto GND]
 
-  CN08p4[CN08_pin4] --> OptoAnode[Opto_anode]
-  CN08p1[CN08_pin1] --> OptoCathode[Opto_cathode]
-  OptoOut[Opto_OUT] --> GPIO5[GPIO5]
+  Cn08Pin4[CN08 pin 4] --> OptoAnode[Opto anode]
+  Cn08Pin1[CN08 pin 1] --> OptoCathode[Opto cathode]
+  OptoOut[Opto OUT] --> Gpio5[GPIO5]
 
-  KY005[KY005_GPIO4] -->|"IR TX"| AirIR[AC_IR_window]
-  Remote[WH_H01EE] -->|"IR"| AirIR
-  AirIR -.->|"spill / loopback"| KY022[KY022_GPIO3]
-  KY005 -.->|"loopback test"| KY022
+  Gpio4[GPIO4] --> Ky005Data[KY-005 data]
+  Ky005Data -->|IR transmit| AcIr[AC IR window]
+  Remote[WH-H01EE] -->|IR transmit| AcIr
+  AcIr -->|IR receive| Ky022Data[KY-022 data]
+  Ky022Data --> Gpio3[GPIO3]
+```
+
+ASCII reference (if the diagram above does not render):
+
+```
+HLK-5M05 5V ──► ESP32 5V, KY-005 VCC
+ESP32 3.3V ──► KY-022 VCC, Opto VCC
+Common GND ──► ESP32, KY-022, KY-005, Opto
+
+CN08 pin 4 ──► Opto anode (+)
+CN08 pin 1 ──► Opto cathode (-)
+Opto OUT ──► GPIO5
+
+GPIO4 ──► KY-005 ──► IR ──► AC unit
+WH-H01EE remote ──► IR ──► AC unit ──► IR spill ──► KY-022 ──► GPIO3
 ```
 
 
