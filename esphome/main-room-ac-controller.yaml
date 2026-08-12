@@ -46,19 +46,18 @@ logger:
 
 api:
   encryption:
-    key: !secret api_encryption_key
+    key: API_ENCRYPTION_KEY
 
 ota:
   - platform: esphome
-    password: !secret ota_password
 
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
 
   ap:
-    ssid: "Main Room AC Co Fallback Hotspot"
-    password: !secret ap_password
+    ssid: "Main Room AC Fallback Hotspot"
+    password: !secret wifi_password
 
   power_save_mode: none
   fast_connect: true
@@ -73,17 +72,21 @@ captive_portal:
 # ------------------------------------------------------------------
 # 1. IR RECEIVER (Phase 1: capture and dump)
 # ------------------------------------------------------------------
-# Every received frame is printed to the log for later interpretation.
-# If decoding is unstable, increase tolerance to 55%.
+# KY-022 is active-low: inverted must be true so marks are positive in raw.
+# (First raw number must be >0; if it starts with '-', polarity is wrong.)
+# 55% tolerance helps WH-H01EE timing drift so climate can sync from the remote.
 remote_receiver:
   id: ir_receiver
   pin:
     number: ${pin_remote_receiver}
-    inverted: false
+    inverted: true
+    mode:
+      input: true
+      pullup: true
   dump:
     - toshiba_ac
     - raw
-  tolerance: 25%
+  tolerance: 55%
 
 # ------------------------------------------------------------------
 # 2. IR TRANSMITTER
