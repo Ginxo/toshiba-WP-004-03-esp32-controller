@@ -22,8 +22,8 @@ The system sends infrared (IR) commands and reads the real compressor on/off sta
 
 ### Roadmap
 
-1. **Phase 1 (current)** — IR frame capture and logging; test `climate: toshiba` to transmit and compare against the physical remote.
-2. **Phase 2** — Final virtual thermostat in Home Assistant, synchronized with the optocoupler `binary_sensor`.
+1. **Phase 1 (validated on hardware)** — Toshiba `GENERIC` IR with WH-H01EE; bidirectional `climate` (HA ↔ physical remote via `receiver_id`); CN08 compressor feedback.
+2. **Phase 2 (next)** — Virtual thermostat in Home Assistant reconciled with the optocoupler `binary_sensor` (real run state vs commanded state).
 
 ---
 
@@ -107,13 +107,26 @@ That wiring would leave the opto **always active**, because pin 1 to pin 2 reads
 
 If the Home Assistant entity logic appears inverted, add `inverted: true` to the `binary_sensor`.
 
-### IR strategy
+### IR strategy and validated protocol
 
-1. Try the native ESPHome `climate: toshiba` platform with `model: GENERIC` first.
-2. If the unit does not respond or frames do not match the remote → try `RAS-2819T`.
-3. Only if both fail → manual code inventory (`transmit_toshiba_ac` / `raw`).
+**Result on this unit (WH-H01EE + WP-004-03):** ESPHome `climate: toshiba` with `model: GENERIC` is the correct choice. `RAS-2819T` is not needed unless hardware behaviour changes.
 
-Preferred validation: transmit from the ESP, capture with the KY-022, and compare the same action against the WH-H01EE remote.
+Frames use the **legacy Toshiba byte protocol** (`F2 0D …`), not the 48-bit `toshiba_ac` dump format. In logs you will usually see `remote.raw` only; `dump: toshiba_ac` rarely matches and that is expected.
+
+| Action | WH-H01EE (remote) | ESP (`climate` transmit) | Notes |
+| ------ | ----------------- | ------------------------ | ----- |
+| OFF | `F2 0D 03 FC 01 70 47 00 36` | identical | Full match |
+| ON (Cool 24 °C, fan Low) | `F2 0D 05 FA 01 70 41 00 21 02 13` (11 bytes) | `F2 0D 03 FC 01 70 41 00 30` (9 bytes) | Same mode/temp/fan payload; remote adds `21 02` on power-on |
+
+**Receiver → climate sync** requires all of:
+
+- `receiver_id: ir_receiver` on the `climate` component
+- KY-022 pin `inverted: true` and `pullup: true` (first `raw` value must be **positive**; if it starts with `-`, polarity is wrong)
+- `tolerance: 55%` (25% fails to decode WH-H01EE timing on this bench)
+
+**Transmit to the AC unit:** safe to use the HA climate entity once loopback and real-unit response are confirmed. OFF matches the remote exactly; for power-on, validate that the shorter ESP frame still drives the indoor unit—if not, the extra remote bytes (`21 02`) need investigation.
+
+Fallback only if `GENERIC` stops working: try `RAS-2819T`, then manual `transmit` / raw inventory.
 
 ---
 
@@ -210,25 +223,23 @@ WH-H01EE remote ──► IR ──► AC unit ──► IR spill ──► KY-0
 
 
 
-## Phase 1 — Capture and logging (first ESPHome build)
+## Phase 1 — IR control and logging (current ESPHome build)
 
-The **v1 firmware** has an explicit goal: **log everything the KY-022 receives** for interpretation **after** bench testing.
+Firmware goal: **control and observe** the AC via IR and CN08 while keeping DEBUG logs for regression checks.
 
-### What v1 does
+### What the build does
 
 - `logger` at **DEBUG** level (`baud_rate: 0` for USB on C3).
-- `remote_receiver` with `dump: [toshiba_ac, raw]` — each remote button press or transmitter loopback produces log lines.
-- `climate: toshiba` (`GENERIC` by default) to **transmit** test commands and compare ESP frames vs WH-H01EE.
+- `remote_receiver` on GPIO3 with `inverted: true`, `pullup: true`, `tolerance: 55%`, and `dump: [toshiba_ac, raw]`.
+- `climate: toshiba` (`GENERIC`) with `receiver_id: ir_receiver` — HA climate stays in sync when the WH-H01EE is used.
+- `remote_transmitter` on GPIO4 (KY-005) for commands from HA.
 - CN08 status `binary_sensor` (opto → GPIO5).
 - Diagnostic sensors (uptime, Wi‑Fi RSSI, internal temperature).
 
+### What it does not do yet (Phase 2)
 
-
-### What v1 does not do
-
-- Does not interpret or catalog IR codes as a final product.
-- Does not finalize the virtual thermostat (Phase 2).
-- Does not assume `GENERIC` is the correct protocol until validated on hardware.
+- Does not reconcile commanded climate state with optocoupler feedback (virtual thermostat logic).
+- Does not expose room temperature on the climate entity (optional later).
 
 
 
@@ -246,10 +257,10 @@ esphome logs main-room-ac-controller.yaml
 
 ### What to record during testing
 
-For each action (e.g. Cool 24 °C, fan Auto):
+For each action (e.g. Cool 24 °C, fan Low):
 
-- `Received Toshiba AC: ...` lines (`rc_code_1`, `rc_code_2` if present).
-- `raw` dump if `toshiba_ac` does not decode.
+- `remote.raw` lines (decode bytes manually or compare against the table in **IR strategy**).
+- Whether the HA climate entity updates when using the physical remote (confirms `receiver_id` + polarity + tolerance).
 - Source: physical remote vs HA climate entity.
 - AC response (yes / no) and CN08 `binary_sensor` state.
 
@@ -257,13 +268,13 @@ For each action (e.g. Cool 24 °C, fan Auto):
 
 
 
-## Phase 2 — Control (roadmap)
+## Phase 2 — Virtual thermostat (roadmap)
 
-After Phase 1 validation:
+IR and remote sync are validated; remaining work:
 
-- Tune `toshiba_model` (`GENERIC` / `RAS-2819T`) or fall back to inventoried codes.
-- Virtual thermostat in Home Assistant synchronized with real optocoupler state.
+- Virtual thermostat in Home Assistant synchronized with the CN08 optocoupler (real compressor/run state).
 - Optional: room temperature sensor for `current_temperature` on the climate entity.
+- If power-on from HA fails while OFF and setpoints work: compare ESP vs WH-H01EE ON frames (`21 02` suffix on the remote).
 
 ---
 
@@ -321,13 +332,15 @@ substitutions:
 
 When hardware is assembled:
 
-1. [ ] Flash v1 and open ESPHome logs (`DEBUG`).
-2. [ ] **IR loopback (optional):** point KY-005 ↔ KY-022; change climate mode/temp from HA; verify `Received Toshiba AC` and/or `raw` in logs.
-3. [ ] **Remote comparison:** same action from HA and WH-H01EE; record codes.
-4. [ ] **IR success criteria:** frames match **or** the AC responds to ESP commands (note protocol differences if any).
-5. [ ] **CN08:** real ON/OFF → “Compressor Status” entity is consistent; adjust `inverted` if needed.
-6. [ ] If `GENERIC` does not drive the unit: switch to `RAS-2819T` and repeat steps 3–4.
-7. [ ] Only if both fail → Phase B (`transmit_toshiba_ac` / raw inventory).
+1. [x] Flash firmware and open ESPHome logs (`DEBUG`).
+2. [x] **KY-022 polarity:** first `raw` number is positive; if not, set `inverted: true` on the receiver pin.
+3. [x] **Remote → HA sync:** WH-H01EE changes update the climate entity (`receiver_id` + `tolerance: 55%`).
+4. [x] **Protocol:** `GENERIC` confirmed; OFF frames match ESP; ON remote frame is longer (see IR table).
+5. [ ] **Transmit to AC:** command from HA; confirm indoor unit responds (especially power-on).
+6. [ ] **CN08:** real ON/OFF → “Compressor Status” entity is consistent; adjust `inverted` on the `binary_sensor` if needed.
+7. [ ] **Phase 2:** virtual thermostat using optocoupler feedback.
+
+If `GENERIC` fails on another unit: try `RAS-2819T`, then raw/protocol inventory.
 
 ---
 
